@@ -1,0 +1,7 @@
+-r app/requirements.txt
+
+# test tooling (pytest and its dependencies; packaging is already pinned in app/requirements.txt)
+iniconfig==2.3.1
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0

@@ -10,3 +10,6 @@ ingest/__pycache__/
 **/*.pyc
 **/.DS_Store
 *.sql
+.pytest_cache/
+.coverage
+htmlcov/
