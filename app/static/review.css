@@ -15,7 +15,7 @@
   #sidebar { width: 280px; border-right: 1px solid #1e1e1e; display: flex; flex-direction: column; flex-shrink: 0; }
   #list-container { flex: 1; overflow-y: auto; }
   #detail { flex: 1; overflow-y: auto; padding: 24px 28px; }
-  #pieces-panel, #setlists-panel, #contributions-panel { flex: 1; overflow: hidden; padding: 20px 28px; display: none; flex-direction: column; }
+  #pieces-panel, #setlists-panel, #contributions-panel, #ragas-panel, #composers-panel { flex: 1; overflow: hidden; padding: 20px 28px; display: none; flex-direction: column; }
   .edit-layout { display: flex; gap: 28px; min-height: 0; flex: 1; }
   .edit-list { width: 320px; flex-shrink: 0; border-right: 1px solid #1e1e1e; padding-right: 18px; overflow-y: auto; }
   .edit-form { flex: 1; min-width: 0; overflow-y: auto; }
