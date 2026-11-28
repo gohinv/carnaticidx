@@ -144,6 +144,10 @@ async function apiUpdate(entity, id, body) {
   return apiSend('PUT', `/${entity}/${id}`, body);
 }
 
+async function apiDelete(entity, id) {
+  return apiSend('DELETE', `/${entity}/${id}`);
+}
+
 async function apiWorkflow(name, body) {
   return apiSend('POST', `/workflows/${name}`, body === undefined ? undefined : body);
 }
@@ -487,8 +491,11 @@ async function loadDraftDetail(summary) {
 function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.tab').forEach((el, i) => {
-    el.classList.toggle('active', ['drafts','contributions','pieces','setlists'][i] === tab);
+    el.classList.toggle('active', ['drafts','contributions','pieces','setlists','ragas','composers'][i] === tab);
   });
+  document.getElementById('ragas-panel').style.display = tab === 'ragas' ? 'flex' : 'none';
+  document.getElementById('composers-panel').style.display = tab === 'composers' ? 'flex' : 'none';
+  if (tab === 'ragas' || tab === 'composers') initEntityPanel(tab);
   document.getElementById('sidebar').style.display = tab === 'drafts' ? 'flex' : 'none';
   document.getElementById('detail').style.display = tab === 'drafts' ? 'block' : 'none';
   document.getElementById('contributions-panel').style.display = tab === 'contributions' ? 'flex' : 'none';
@@ -1405,6 +1412,231 @@ async function savePieceEdit() {
 function openSetlistFromAppearance(concertId) {
   switchTab('setlists');
   loadConcertSetlist(concertId);
+}
+
+// ---- Ragas / Composers panels (typo cleanup) ----
+const ENTITY_CFG = {
+  ragas: { fk: 'raga_id', label: 'raga', plural: 'ragas', icon: '🎶' },
+  composers: { fk: 'composer_id', label: 'composer', plural: 'composers', icon: '✍️' },
+};
+const entityState = {
+  ragas: { selectedId: null, timer: null },
+  composers: { selectedId: null, timer: null },
+};
+
+function entityEl(entity, suffix) {
+  return document.getElementById(`${entity}-${suffix}`);
+}
+
+function entityHint(entity, html) {
+  const box = entityEl(entity, 'results');
+  if (box) box.innerHTML = `<div style="color:#444;font-size:12px;padding:8px 0">${html}</div>`;
+}
+
+function initEntityPanel(entity) {
+  const cfg = ENTITY_CFG[entity];
+  const panel = document.getElementById(`${entity}-panel`);
+  if (!panel.dataset.ready) {
+    panel.innerHTML = `
+      <div class="panel-shell">
+        <div class="panel-search">
+          <input class="search-box" id="${entity}-search" placeholder="Search ${cfg.plural} by name…"
+            oninput="onEntitySearch('${entity}', this.value)" autocomplete="off">
+          <div class="filter-row">
+            <label><input type="checkbox" id="${entity}-unused-only" onchange="onEntityFilterChange('${entity}')"> Unused only <span id="${entity}-unused-count" style="color:#555"></span></label>
+          </div>
+        </div>
+        <div class="edit-layout">
+          <div class="edit-list"><div id="${entity}-results"></div></div>
+          <div class="edit-form" id="${entity}-form">
+            <div class="empty"><span>${cfg.icon}</span>Search for a ${cfg.label} to inspect its pieces</div>
+          </div>
+        </div>
+      </div>`;
+    panel.dataset.ready = '1';
+  }
+  onEntityFilterChange(entity);
+  requestAnimationFrame(() => entityEl(entity, 'search')?.focus());
+}
+
+function onEntitySearch(entity, q) {
+  const st = entityState[entity];
+  clearTimeout(st.timer);
+  if (!q || q.length < 2) {
+    loadAllEntities(entity);
+    return;
+  }
+  st.timer = setTimeout(() => runEntitySearch(entity, q), 180);
+}
+
+function onEntityFilterChange(entity) {
+  const q = entityEl(entity, 'search')?.value?.trim() || '';
+  if (q.length >= 2) runEntitySearch(entity, q);
+  else loadAllEntities(entity);
+}
+
+async function pieceCountsFor(entity, ids) {
+  const fk = ENTITY_CFG[entity].fk;
+  const rows = await apiListIn('pieces', fk, ids);
+  return countBy(rows, fk);
+}
+
+async function runEntitySearch(entity, q) {
+  try {
+    let items = await apiAutocomplete(entity, q, 30);
+    const counts = await pieceCountsFor(entity, items.map(r => r.id));
+    items = items.map(r => ({ ...r, count: counts.get(r.id) || 0 }));
+    if (entityEl(entity, 'unused-only')?.checked) items = items.filter(r => r.count === 0);
+    renderEntityResults(entity, items, `${items.length} result${items.length === 1 ? '' : 's'}`);
+  } catch (err) {
+    entityHint(entity, `<span style="color:#c06060">${escHtml(err.message || 'Search failed')}</span>`);
+  }
+}
+
+async function loadAllEntities(entity) {
+  const fk = ENTITY_CFG[entity].fk;
+  const unusedOnly = entityEl(entity, 'unused-only')?.checked;
+  try {
+    const [rows, pieces] = await Promise.all([apiListAll(entity), apiListAll('pieces')]);
+    const counts = countBy(pieces.filter(p => p[fk] != null), fk);
+    let items = rows.map(r => ({ ...r, count: counts.get(r.id) || 0 }));
+    const unusedEl = entityEl(entity, 'unused-count');
+    if (unusedEl) unusedEl.textContent = `(${items.filter(r => r.count === 0).length})`;
+    if (unusedOnly) items = items.filter(r => r.count === 0);
+    items.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
+    renderEntityResults(entity, items, unusedOnly ? `${items.length} unused` : `${items.length} total`);
+  } catch (err) {
+    entityHint(entity, `<span style="color:#c06060">${escHtml(err.message || 'Failed to load')}</span>`);
+  }
+}
+
+function renderEntityResults(entity, items, label) {
+  const box = entityEl(entity, 'results');
+  if (!items.length) { entityHint(entity, `No ${ENTITY_CFG[entity].plural} found`); return; }
+  const sel = entityState[entity].selectedId;
+  box.innerHTML = `
+    <div style="color:#555;font-size:11px;margin-bottom:8px">${label}</div>
+    ${items.map(r => `
+      <div class="result-item${r.id === sel ? ' active' : ''}" data-id="${r.id}" onclick="selectEntity('${entity}', ${r.id})">
+        <div class="result-title">${escHtml(r.name || '')}</div>
+        <div class="result-sub">#${r.id} · ${r.count} piece${r.count === 1 ? '' : 's'}</div>
+      </div>`).join('')}`;
+}
+
+async function selectEntity(entity, id) {
+  entityState[entity].selectedId = id;
+  document.querySelectorAll(`#${entity}-results .result-item`).forEach(el => {
+    el.classList.toggle('active', el.dataset.id === String(id));
+  });
+  const form = entityEl(entity, 'form');
+  try {
+    const cfg = ENTITY_CFG[entity];
+    const [rows, pieces, draftItems] = await Promise.all([
+      apiGet(entity, [id]),
+      apiListAll('pieces', { [cfg.fk]: id, order_by: 'name' }),
+      // pending contribution drafts also reference raga/composer (FK is SET NULL, so deleting would silently clear them)
+      apiListAll('setlist-item-drafts', { [cfg.fk]: id }),
+    ]);
+    const row = rows[0];
+    if (!row) { toast(`${cfg.label} not found`, true); return; }
+    const d = draftItems.length;
+    const draftsHtml = d ? `
+      <div class="section">
+        <div class="label">Referenced by contribution drafts (${d})</div>
+        <div style="font-size:12px;color:#888;margin-bottom:6px">Resolve or reject these drafts (Contributions tab) before deleting.</div>
+        ${draftItems.map(it => `<div class="appearance">${escHtml(it.piece_name || '')} <span style="color:#555">· draft #${it.concert_draft_id}</span></div>`).join('')}
+      </div>` : '';
+    const pieceRowsHtml = pieces.map(p => {
+      const s = pieceSummary(p);
+      return `
+        <div class="appearance">
+          <strong>${escHtml(s.name)}</strong>
+          <span style="color:#555"> · ${[s.raga||'raga?', s.composer||'composer?', s.talam||'talam?', s.kind||'kind?'].map(escHtml).join(' · ')}</span>
+          <button class="btn btn-sm btn-skip" style="margin-left:8px" onclick="unlinkEntityPiece('${entity}', ${id}, ${p.id})">Unlink</button>
+          <button class="btn btn-sm btn-save" style="margin-left:4px" onclick="openPieceFromEntity(${p.id})">Open piece</button>
+        </div>`;
+    }).join('');
+    const n = pieces.length;
+    form.innerHTML = `
+      <div class="section">
+        <div class="label">${cfg.label} #${row.id}</div>
+        <div style="font-size:16px;margin-bottom:12px">${escHtml(row.name || '')}</div>
+        <div class="actions">
+          <button class="btn btn-skip" ${n ? '' : 'disabled'} onclick="unlinkAllEntityPieces('${entity}', ${id})">Unlink all (${n})</button>
+          <button class="btn btn-reject" ${n || d ? `disabled title="${n ? 'Unlink all pieces first' : 'Referenced by contribution drafts'}"` : ''} onclick="deleteEntity('${entity}', ${id})">Delete ${cfg.label}</button>
+        </div>
+      </div>
+      <div class="section">
+        <div class="label">Linked pieces (${n})</div>
+        ${pieceRowsHtml || `<div style="color:#444;font-size:12px">No pieces linked${d ? '' : ' — safe to delete'}</div>`}
+      </div>${draftsHtml}`;
+  } catch (err) {
+    toast(err.message || 'Load failed', true);
+  }
+}
+
+async function refreshEntityPanel(entity) {
+  const id = entityState[entity].selectedId;
+  onEntityFilterChange(entity);
+  if (id != null) await selectEntity(entity, id);
+}
+
+async function unlinkEntityPiece(entity, id, pieceId) {
+  try {
+    await apiUpdate('pieces', pieceId, { [ENTITY_CFG[entity].fk]: null });
+    toast('✓ Piece unlinked');
+    await refreshEntityPanel(entity);
+  } catch (err) {
+    toast(err.message || 'Unlink failed', true);
+  }
+}
+
+async function unlinkAllEntityPieces(entity, id) {
+  const cfg = ENTITY_CFG[entity];
+  try {
+    const pieces = await apiListAll('pieces', { [cfg.fk]: id });
+    if (!pieces.length) return;
+    if (!confirm(`Unlink ${pieces.length} piece(s) from this ${cfg.label}?`)) return;
+    for (const p of pieces) await apiUpdate('pieces', p.id, { [cfg.fk]: null });
+    toast(`✓ Unlinked ${pieces.length} piece(s)`);
+    await refreshEntityPanel(entity);
+  } catch (err) {
+    toast(err.message || 'Unlink failed', true);
+    await refreshEntityPanel(entity);
+  }
+}
+
+async function deleteEntity(entity, id) {
+  const cfg = ENTITY_CFG[entity];
+  const name = lookupName(entity, id) || `#${id}`;
+  if (!confirm(`Delete ${cfg.label} "${name}"? This cannot be undone.`)) return;
+  try {
+    await apiDelete(entity, id);
+    const bucket = lookup[entity];
+    const oldName = bucket.byId.get(id);
+    bucket.byId.delete(id);
+    if (oldName != null) bucket.byName.delete(oldName);
+    const names = namesFor(entity);
+    const idx = oldName != null ? names.indexOf(oldName) : -1;
+    if (idx >= 0) names.splice(idx, 1);
+    entityState[entity].selectedId = null;
+    entityEl(entity, 'form').innerHTML =
+      `<div class="empty"><span>${cfg.icon}</span>Deleted. Search for another ${cfg.label}</div>`;
+    toast(`✓ ${cfg.label} deleted`);
+    onEntityFilterChange(entity);
+  } catch (err) {
+    if (err.status === 409) {
+      toast('Still has linked pieces — unlink them first', true);
+      await selectEntity(entity, id);
+    } else {
+      toast(err.message || 'Delete failed', true);
+    }
+  }
+}
+
+function openPieceFromEntity(pieceId) {
+  switchTab('pieces');
+  selectPieceForEdit(pieceId);
 }
 
 // ---- Setlists panel ----

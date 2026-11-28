@@ -39,7 +39,8 @@ class Composer(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(255), unique=True)
 
-    pieces = db.relationship('Piece', back_populates='composer')
+    # passive_deletes='all': never null out pieces on delete; the FK rejects it (409)
+    pieces = db.relationship('Piece', back_populates='composer', passive_deletes='all')
 
     def __repr__(self):
         return f"<Composer {self.name}>"
@@ -49,7 +50,8 @@ class Raga(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(255), unique=True)
 
-    pieces = db.relationship('Piece', back_populates='raga')
+    # passive_deletes='all': never null out pieces on delete; the FK rejects it (409)
+    pieces = db.relationship('Piece', back_populates='raga', passive_deletes='all')
 
     def __repr__(self):
         return f"<Raga {self.name}>"
@@ -59,7 +61,7 @@ class Talam(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(255), unique=True)
 
-    pieces = db.relationship('Piece', back_populates='talam')
+    pieces = db.relationship('Piece', back_populates='talam', passive_deletes='all')
 
     def __repr__(self):
         return f"<Talam {self.name}>"
