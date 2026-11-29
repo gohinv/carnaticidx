@@ -1531,7 +1531,7 @@ async function selectEntity(entity, id) {
   const form = entityEl(entity, 'form');
   try {
     const cfg = ENTITY_CFG[entity];
-    const [rows, pieces, draftItems] = await Promise.all([
+    const [rows, pieces, allDraftItems] = await Promise.all([
       apiGet(entity, [id]),
       apiListAll('pieces', { [cfg.fk]: id, order_by: 'name' }),
       // pending contribution drafts also reference raga/composer (FK is SET NULL, so deleting would silently clear them)
@@ -1539,6 +1539,10 @@ async function selectEntity(entity, id) {
     ]);
     const row = rows[0];
     if (!row) { toast(`${cfg.label} not found`, true); return; }
+    // only drafts still pending (submitted) count; approved/rejected ones can't be acted on
+    const parents = await apiListIn('concert-drafts', 'id', allDraftItems.map(it => it.concert_draft_id), { status: 'submitted' });
+    const pendingIds = new Set(parents.map(p => p.id));
+    const draftItems = allDraftItems.filter(it => pendingIds.has(it.concert_draft_id));
     const d = draftItems.length;
     const draftsHtml = d ? `
       <div class="section">
